@@ -7,8 +7,8 @@ from API.auth.factory import RequesterFactory
 class SNGatewayClient:
     def __init__(
         self,
-        auth_type: AuthType = None,
-        env: Environment = None,
+        auth_type: AuthType | None = None,
+        env: Environment | None = None,
         settings_path: Path | None = None,
         cookie: str | None = None,
         authenticator=None,
@@ -31,7 +31,7 @@ class SNGatewayClient:
         response = self.requester.get(url=url)
         return response.json()
 
-    def add_new_asset_filter(self, uri: str, enabled: bool = True) -> None:
+    def add_new_asset_filter(self, uri: str, enabled: bool = True) -> dict:
         url = "rest/eminfra/asset-filter"
         response = self.requester.post(url=url, json={"uri": uri, "enabled": enabled})
         return response.json()

@@ -11,6 +11,7 @@ class JWTSettings(TypedDict, total=False):
 class CertSettings(TypedDict, total=False):
     cert_path: str
     key_path: str
+    client_id: str
 
 
 class CookieSettings(TypedDict, total=False):
@@ -25,3 +26,4 @@ class AuthSettings(TypedDict, total=False):
 
 class AWVSettings(TypedDict, total=False):
     authentication: AuthSettings
+    sharepoint: dict

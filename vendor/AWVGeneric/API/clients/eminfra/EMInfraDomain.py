@@ -1,33 +1,30 @@
 import dataclasses
 import json
-from dataclasses import dataclass
+from dataclasses import dataclass, asdict as dataclass_asdict
 from enum import Enum
 from json import dumps
-from typing import Optional
+from typing import Optional, TypeVar, Any
 
-_asdict_inner_actual = dataclasses._asdict_inner
-
-
-def _asdict_inner(obj, dict_factory):
-
-    # if override exists, intercept and return that instead
-    if dataclasses._is_dataclass_instance(obj):
-        if getattr(obj, "__dict_factory_override__", None):
-            user_dict = obj.__dict_factory_override__()
-
-            for k, v in user_dict.items():  # in case of further nesting
-                if isinstance(v, list) and len(v) > 0 and dataclasses._is_dataclass_instance(v[0]):
-                    user_dict[k] = [_asdict_inner(vv, dict_factory) for vv in v]
-                if dataclasses._is_dataclass_instance(v):
-                    user_dict[k] = _asdict_inner(v, dict_factory)
-            return user_dict
-
-    # otherwise do original behavior
-    return _asdict_inner_actual(obj, dict_factory)
+T = TypeVar("T", bound="BaseDataclass")
 
 
-dataclasses._asdict_inner = _asdict_inner
-asdict = dataclasses.asdict
+def _custom_dict_factory(items: list[tuple[str, Any]]) -> dict[str, Any]:
+    """Custom dict factory that respects __dict_factory_override__ on dataclass instances."""
+    # First, build a temporary dict to check for override
+    temp_dict = dict(items)
+    # We can't easily check for override here since we don't have the original object
+    # The override pattern needs to be handled at the asdict() call level
+    return temp_dict
+
+
+def asdict(obj: Any, *, dict_factory: type[dict] = dict) -> dict[str, Any]:
+    """Wrapper around dataclasses.asdict that supports __dict_factory_override__."""
+    # Check if the object has a custom dict factory override
+    if hasattr(obj, "__dict_factory_override__") and callable(obj.__dict_factory_override__):
+        # Use the object's custom factory
+        return obj.__dict_factory_override__()
+    # Otherwise use standard asdict
+    return dataclass_asdict(obj, dict_factory=dict_factory)
 
 
 class OperatorEnum(Enum):
@@ -141,7 +138,19 @@ class BaseDataclass:
         return d
 
     def asdict(self):
-        return asdict(self)
+        return self._asdict_recursive()
+
+    def _asdict_recursive(self) -> dict:
+        """Recursively convert to dict, handling enums, reserved words, and nested dataclasses."""
+        result = {}
+        for k, v in self.__dict_factory_override__().items():
+            if dataclasses.is_dataclass(v):
+                result[k] = v._asdict_recursive()
+            elif isinstance(v, list):
+                result[k] = [item._asdict_recursive() if dataclasses.is_dataclass(item) else item for item in v]
+            else:
+                result[k] = v
+        return result
 
     def json(self):
         """
@@ -153,9 +162,12 @@ class BaseDataclass:
     @classmethod
     def from_dict(cls, dict_: dict):
         for k in list(dict_.keys()):
-            if k in RESERVED_WORD_LIST:
-                dict_[f"{k}_"] = dict_[k]
-                del dict_[k]
+            # Check for reserved words (dict keys have underscore stripped)
+            for reserved in RESERVED_WORD_LIST:
+                if k == reserved[:-1]:  # e.g., "from" matches "from_"
+                    dict_[reserved] = dict_[k]
+                    del dict_[k]
+                    break
         return cls(**dict_)
 
     def _fix_enums(self, list_of_fields: set[tuple[str, type]]):
@@ -164,13 +176,13 @@ class BaseDataclass:
             if attr is not None:
                 setattr(self, field_tuple[0], field_tuple[1](attr))
 
-    def _fix_nested_classes(self, list_of_fields: set[tuple[str, type]]):
+    def _fix_nested_classes(self, list_of_fields: set[tuple[str, type[T]]]):
         for field_tuple in list_of_fields:
             attr = getattr(self, field_tuple[0])
             if attr is not None and isinstance(attr, dict):
                 setattr(self, field_tuple[0], field_tuple[1].from_dict(attr))
 
-    def _fix_nested_list_classes(self, list_of_fields: set[tuple[str, type]]):
+    def _fix_nested_list_classes(self, list_of_fields: set[tuple[str, type[T]]]):
         for field_tuple in list_of_fields:
             attr = getattr(self, field_tuple[0])
             if attr is not None and isinstance(attr, list) and len(attr) > 0 and isinstance(attr[0], dict):
@@ -219,7 +231,7 @@ class ResourceRefDTO(BaseDataclass):
 
 @dataclass
 class DTOList(BaseDataclass):
-    links: [Link]
+    links: list[Link]
     _from: int
     totalCount: int
     size: int
@@ -231,7 +243,7 @@ class DTOList(BaseDataclass):
 @dataclass
 class AssettypeDTO(BaseDataclass):
     _type: str
-    links: [Link]
+    links: list[Link]
     uuid: str
     createdOn: str
     modifiedOn: str
@@ -285,7 +297,7 @@ class SelectionDTO(BaseDataclass):
 
 @dataclass
 class ExpansionsDTO(BaseDataclass):
-    fields: [str]
+    fields: list[str]
 
 
 class PagingModeEnum(Enum):
@@ -338,7 +350,7 @@ class BestekRef(BaseDataclass):
     uuid: str
     type: str
     actief: bool
-    links: [Link]
+    links: list[Link]
     createdOn: str | None = None
     modifiedOn: str | None = None
     awvId: str | None = None
@@ -395,7 +407,7 @@ class EventType(BaseDataclass):
 class EventContext(BaseDataclass):
     uuid: str
     omschrijving: str
-    links: [Link]
+    links: list[Link]
 
     def __post_init__(self):
         self._fix_nested_classes({("links", Link)})
@@ -408,7 +420,7 @@ class Event(BaseDataclass):
     createdOn: str
     determinedOn: str
     data: dict
-    links: [Link]
+    links: list[Link]
 
     def __post_init__(self):
         self._fix_nested_classes({("type", EventType), ("links", Link)})
@@ -418,7 +430,7 @@ class Event(BaseDataclass):
 class LocatieKenmerk(BaseDataclass):
     _type: str
     type: dict
-    links: [Link]
+    links: list[Link]
     locatie: dict | None = None
     geometrie: str | None = None
     omschrijving: str | None = None
@@ -432,7 +444,7 @@ class LocatieKenmerk(BaseDataclass):
 class ElektrischAansluitpuntKenmerk(BaseDataclass):
     _type: str
     type: dict
-    links: [Link]
+    links: list[Link]
     elektriciteitsAansluitingRef: dict | None = None
 
     def __post_init__(self):
@@ -442,7 +454,7 @@ class ElektrischAansluitpuntKenmerk(BaseDataclass):
 @dataclass
 class GeometryLog(BaseDataclass):
     bron: GeometryBron
-    links: [Link]
+    links: list[Link]
     niveau: GeometryNiveau
     uuid: str
     wkt: str
@@ -458,7 +470,7 @@ class GeometryLog(BaseDataclass):
 class GeometrieKenmerk(BaseDataclass):
     _type: str
     type: dict
-    links: [Link]
+    links: list[Link]
     logs: list[GeometryLog] | None = None
 
     def __post_init__(self):
@@ -469,7 +481,7 @@ class GeometrieKenmerk(BaseDataclass):
 class ToezichterKenmerk(BaseDataclass):
     _type: str
     type: dict
-    links: [Link]
+    links: list[Link]
     toezichter: ResourceRefDTO | None = None
     toezichtGroep: ResourceRefDTO | None = None
 
@@ -520,7 +532,7 @@ class IdentiteitKenmerk(BaseDataclass):
     contactFiche: dict
     voId: str | None = None
     bron: str | None = None
-    gebruikersrechtOrganisaties: [str] = None
+    gebruikersrechtOrganisaties: list[str] | None = None
     ldapId: str | None = None
     functie: str | None = None
     links: list[Link] | None = None
@@ -598,7 +610,7 @@ class InfraObjectDTO(BaseDataclass):
     modifiedOn: str
     naam: str
     actief: bool
-    links: [Link]
+    links: list[Link]
     kenmerken: list[dict] | None = None
     toestand: str | None = None
     authorizationMetadata: str | None = None
@@ -612,7 +624,7 @@ class InfraObjectDTO(BaseDataclass):
 
 @dataclass
 class AssetDTO(BaseDataclass):
-    links: [Link]
+    links: list[Link]
     _type: str
     uuid: str
     createdOn: str
@@ -641,7 +653,7 @@ class BeheerobjectDTO(BaseDataclass):
     createdOn: str
     modifiedOn: str
     actief: bool
-    links: [Link]
+    links: list[Link]
     naam: str | None = None
     type: dict | None = None
 
@@ -658,7 +670,7 @@ class BeheerobjectTypeDTO(BaseDataclass):
     afkorting: str
     actief: bool
     definitie: str
-    links: [Link]
+    links: list[Link]
 
     def __post_init__(self):
         self._fix_nested_list_classes({("links", Link)})
@@ -725,8 +737,8 @@ class AssetDocumentDTO(BaseDataclass):
     uuid: str
     categorie: DocumentCategorieEnum
     naam: str
-    document: [ResourceRefDTO]
-    links: [Link]
+    document: list[ResourceRefDTO]
+    links: list[Link]
     omschrijving: str | None = None
 
     def __hash__(self):
@@ -747,7 +759,7 @@ class DocumentDTO(BaseDataclass):
     mimeType: str
     storageId: str
     grootte: str
-    links: [Link]
+    links: list[Link]
 
     def __post_init__(self):
         self._fix_nested_list_classes({("links", Link)})
@@ -762,7 +774,7 @@ class RelatieTypeDTO(BaseDataclass):
     actief: bool
     type: dict
     toestand: AssetDTOToestand
-    links: [Link]
+    links: list[Link]
     naam: str | None = None
     authorizationMetadata: dict | None = None
     commentaar: str | None = None
@@ -774,7 +786,7 @@ class RelatieTypeDTO(BaseDataclass):
 @dataclass
 class RelatieTypeDTOList(BaseDataclass):
     relatieType: RelatieTypeDTO | dict
-    links: [Link]
+    links: list[Link]
 
     def __post_init__(self):
         self._fix_nested_list_classes({("links", Link)})
@@ -787,7 +799,7 @@ class PostitDTO(BaseDataclass):
     uuid: str
     createdOn: str
     modifiedOn: str
-    links: [Link]
+    links: list[Link]
     startDatum: str
     eindDatum: str  # mandatory
     commentaar: str | None = None
@@ -803,8 +815,8 @@ class AgentDTO(BaseDataclass):
     modifiedOn: str
     naam: str
     actief: bool
-    links: [Link]
-    contactInfo: [dict] = None
+    links: list[Link]
+    contactInfo: list[dict] | None = None
     voId: str | None = None
     ovoCode: str | None = None
 
@@ -820,7 +832,7 @@ class BetrokkenerelatieDTO(BaseDataclass):
     bron: AssetDTO
     doel: AgentDTO
     rol: str  # TODO enum
-    links: [Link]
+    links: list[Link]
     geldigheid: dict | None = None
 
     def __post_init__(self):
@@ -838,7 +850,7 @@ class KenmerkTypeDTO(BaseDataclass):
     predefined: bool
     standard: bool
     definitie: str
-    links: [Link]
+    links: list[Link]
 
     def __post_init__(self):
         self._fix_nested_list_classes({("links", Link)})
@@ -848,7 +860,7 @@ class KenmerkTypeDTO(BaseDataclass):
 class KenmerkType(BaseDataclass):
     _type: str
     type: KenmerkTypeDTO
-    links: [Link]
+    links: list[Link]
     types: dict | None = None
     bestekRef: dict | None = None
     bestekKoppelingen: dict | None = None
@@ -867,7 +879,7 @@ class ToezichtgroepDTO(BaseDataclass):
     referentie: str
     actiefInterval: str
     contactFiche: dict
-    links: [Link]
+    links: list[Link]
     omschrijving: str | None = None
     createdOn: str | None = None
     modifiedOn: str | None = None
@@ -889,7 +901,7 @@ class Eigenschap(BaseDataclass):
     definitie: str
     categorie: str
     type: dict
-    links: [Link]
+    links: list[Link]
     kardinaliteitMin: int | None = None
     kardinaliteitMax: int | None = None
 
@@ -939,24 +951,26 @@ class AssetTypeKenmerkTypeDTO(BaseDataclass):
 
 
 def construct_naampad(asset: AssetDTO) -> str:
-    naampad = asset.naam
+    naampad = asset.naam or ""
     parent = asset.parent
     while parent is not None:
         # parent is dictionary (Beheerobject)
         if isinstance(parent, dict):
-            naampad = parent.get("naam") + "/" + naampad
-            parent = parent.get("parent")
-
-        else:
-            naampad = f"{parent.naam}/{naampad}"
+            naampad = f"{parent.get('naam') or ''}/{naampad}"
+            nxt = parent.get("parent")
+            parent = nxt if isinstance(nxt, (dict, InfraObjectDTO)) else None
+        elif isinstance(parent, InfraObjectDTO):
+            naampad = f"{parent.naam or ''}/{naampad}"
             parent = parent.parent
+        else:
+            break
     return naampad
 
 
 @dataclass
 class AssetRelatieDTO(BaseDataclass):
     # _type: str
-    links: [Link]
+    links: list[Link]
     uuid: str
     createdOn: str
     modifiedOn: str
@@ -978,8 +992,8 @@ class GraphLinks(BaseDataclass):
 
 @dataclass
 class Graph(BaseDataclass):
-    nodes: [AssetDTO]
-    links: [GraphLinks]
+    nodes: list[AssetDTO]
+    links: list[GraphLinks]
     limitExceeded: bool
 
     def __post_init__(self):
