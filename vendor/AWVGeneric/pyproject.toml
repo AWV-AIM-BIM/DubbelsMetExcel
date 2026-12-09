@@ -35,8 +35,9 @@ dependencies = [
 ]
 
 [project.optional-dependencies]
-dev = [
+test = [
     "pytest>=8.0",
+    "pytest-cov>=5.0",
     "ruff>=0.6",
 ]
 
@@ -79,3 +80,8 @@ warn_return_any = true
 testpaths = ["UnitTests"]
 python_files = ["*_tests.py", "test_*.py"]
 python_functions = ["test_*"]
+
+[tool.mutmut]
+source_paths = ["API/auth"]
+pytest_add_cli_args_test_selection = ["UnitTests"]
+also_copy = ["API", "UnitTests"]
